@@ -2,6 +2,7 @@ import asyncio
 import json
 import math
 import time
+import argparse
 from pathlib import Path
 
 from sqlalchemy import select
@@ -20,6 +21,62 @@ from vector_search import vector_search
 
 TOP_K = 5
 
+def parse_arguments(argv=None):
+    parser = argparse.ArgumentParser(
+        description="运行 SourceLens 固定题集评测"
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path(
+            "evaluation/results-v3.json"
+        ),
+        help=(
+            "结果文件路径；相对路径基于项目根目录"
+        ),
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="允许覆盖已经存在的非基线结果文件",
+    )
+    return parser.parse_args(argv)
+
+
+def prepare_output_path(
+    requested_path,
+    force=False,
+    project_root=None,
+):
+    root = Path(
+        project_root
+        or Path(__file__).resolve().parent
+    ).resolve()
+
+    target = Path(requested_path)
+    if not target.is_absolute():
+        target = root / target
+    target = target.resolve()
+
+    baseline = (
+        root
+        / "evaluation"
+        / "results-v2.json"
+    ).resolve()
+
+    if target == baseline:
+        raise ValueError(
+            "results-v2.json 是冻结基线，不能覆盖；"
+            "请输出到其他文件"
+        )
+
+    if target.exists() and not force:
+        raise ValueError(
+            f"输出文件已存在：{target}；"
+            "如确需覆盖，请添加 --force"
+        )
+
+    return target
 
 def load_dataset(path):
     with open(path, encoding="utf-8") as file:
@@ -508,7 +565,18 @@ async def run_evaluation(dataset, top_k=TOP_K):
 
 
 async def main():
+    args = parse_arguments()
     project_root = Path(__file__).resolve().parent
+
+    try:
+        output_path = prepare_output_path(
+            args.output,
+            force=args.force,
+            project_root=project_root,
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+
     dataset_path = (
         project_root
         / "evaluation"
@@ -522,11 +590,6 @@ async def main():
         top_k=top_k,
     )
 
-    output_path = (
-        project_root
-        / "evaluation"
-        / "results-v2.json"
-    )
     output_path.write_text(
         json.dumps(
             result,

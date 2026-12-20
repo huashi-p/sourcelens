@@ -9,12 +9,19 @@ def normalize_quote(text):
 
 
 def validate_rag_answer(payload, id_to_chunk):
+    if not isinstance(payload, dict):
+        raise ValueError("模型输出必须是 JSON 对象")
+
     answerable = payload.get("answerable")
-    answer = str(payload.get("answer", "")).strip()
+    raw_answer = payload.get("answer", "")
     citations = payload.get("citations", [])
 
     if not isinstance(answerable, bool):
         raise ValueError("answerable 必须是布尔值")
+    if not isinstance(raw_answer, str):
+        raise ValueError("answer 必须是字符串")
+
+    answer = raw_answer.strip()
     if not answer:
         raise ValueError("answer 不能为空")
     if not isinstance(citations, list):
@@ -23,12 +30,25 @@ def validate_rag_answer(payload, id_to_chunk):
         raise ValueError("可回答问题必须包含引用")
 
     verified = 0
-    for citation in citations:
-        source_id = citation.get("source_id")
-        quote = normalize_quote(citation.get("evidence_quote"))
 
+    for index, citation in enumerate(citations, start=1):
+        if not isinstance(citation, dict):
+            raise ValueError(
+                f"第 {index} 条 citation 必须是对象"
+            )
+
+        source_id = citation.get("source_id")
+        raw_quote = citation.get("evidence_quote")
+
+        if not isinstance(source_id, str):
+            raise ValueError("source_id 必须是字符串")
         if source_id not in id_to_chunk:
             raise ValueError("引用了不存在的 source_id")
+
+        if not isinstance(raw_quote, str):
+            raise ValueError("evidence_quote 必须是字符串")
+
+        quote = normalize_quote(raw_quote)
         if not quote:
             raise ValueError("引用原文不能为空")
 

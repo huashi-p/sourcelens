@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
@@ -31,7 +32,8 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 COMPARE_TIMEOUT = 90.0
-
+RAG_PROCESSING_TIMEOUT = 180.0
+logger = logging.getLogger(__name__)
 
 async def answer_from_urls(
     question,
@@ -56,13 +58,32 @@ async def answer_from_urls(
             },
         )
 
-    index_result = await index_sources(successful)
-    chunks = await vector_search(
-        question,
-        top_k=top_k,
-        document_ids=index_result["document_ids"],
-    )
-    answer = await answer_with_citations(question, chunks)
+    async def process_sources():
+        index_result = await index_sources(successful)
+        chunks = await vector_search(
+            question,
+            top_k=top_k,
+            document_ids=index_result["document_ids"],
+        )
+        answer = await answer_with_citations(question, chunks)
+        return index_result, chunks, answer
+
+    try:
+        index_result, chunks, answer = await asyncio.wait_for(
+            process_sources(),
+            timeout=RAG_PROCESSING_TIMEOUT,
+        )
+    except asyncio.TimeoutError as error:
+        raise HTTPException(
+            status_code=504,
+            detail="RAG 检索或回答超时",
+        ) from error
+    except Exception as error:
+        logger.exception("RAG processing failed")
+        raise HTTPException(
+            status_code=502,
+            detail="RAG 检索或回答生成失败",
+        ) from error
 
     return {
         "ok": True,
